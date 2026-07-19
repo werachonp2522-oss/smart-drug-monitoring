@@ -1,0 +1,170 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  PHARMACIST
+  VIEWER
+}
+
+enum StorageType {
+  ROOM_TEMP
+  REFRIGERATED
+  FROZEN
+}
+
+enum CabinetStatus {
+  ACTIVE
+  INACTIVE
+  MAINTENANCE
+}
+
+enum ExcursionSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum ExcursionStatus {
+  OPEN
+  INVESTIGATING
+  RESOLVED
+  CLOSED
+}
+
+enum AlertChannel {
+  LINE
+  TELEGRAM
+  EMAIL
+  INAPP
+  SMS
+}
+
+model Organization {
+  id        String    @id @default(uuid())
+  name      String    @unique
+  slug      String    @unique
+  isActive  Boolean   @default(true)
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  users     User[]
+  cabinets  Cabinet[]
+}
+
+model User {
+  id             String           @id @default(uuid())
+  email          String           @unique
+  name           String
+  password       String
+  role           Role             @default(VIEWER)
+  isActive       Boolean          @default(true)
+  organizationId String?
+  organization   Organization?    @relation(fields: [organizationId], references: [id])
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  lastLoginAt    DateTime?
+  excursions     ExcursionEvent[]
+  auditLogs      AuditLog[]
+  refreshTokens  RefreshToken[]
+}
+
+model Cabinet {
+  id                 String           @id @default(uuid())
+  name               String
+  location           String
+  description        String?
+  storageType        StorageType
+  tempMin            Float
+  tempMax            Float
+  humidityMin        Float?
+  humidityMax        Float?
+  calibrationDueDate DateTime?
+  status             CabinetStatus    @default(ACTIVE)
+  deviceId           String           @unique
+  organizationId     String?
+  organization       Organization?    @relation(fields: [organizationId], references: [id])
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  readings           SensorReading[]
+  excursions         ExcursionEvent[]
+  alerts             AlertConfig[]
+}
+
+model SensorReading {
+  id          String   @id @default(uuid())
+  cabinetId   String
+  cabinet     Cabinet  @relation(fields: [cabinetId], references: [id])
+  temperature Float
+  humidity    Float?
+  recordedAt  DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([cabinetId, recordedAt(sort: Desc)])
+}
+
+model ExcursionEvent {
+  id               String            @id @default(uuid())
+  cabinetId        String
+  cabinet          Cabinet           @relation(fields: [cabinetId], references: [id])
+  startAt          DateTime
+  endAt            DateTime?
+  maxTemp          Float?
+  minTemp          Float?
+  maxHumidity      Float?
+  minHumidity      Float?
+  durationMinutes  Int?
+  severity         ExcursionSeverity
+  status           ExcursionStatus   @default(OPEN)
+  correctiveAction String?
+  resolvedById     String?
+  resolvedBy       User?             @relation(fields: [resolvedById], references: [id])
+  resolvedAt       DateTime?
+  createdAt        DateTime          @default(now())
+
+  @@index([status, cabinetId])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  userEmail   String?
+  action      String
+  entityType  String
+  entityId    String
+  oldValue    Json?
+  newValue    Json?
+  ipAddress   String?
+  userAgent   String?
+  timestamp   DateTime @default(now())
+  hashChain   String
+
+  @@index([timestamp(sort: Desc)])
+}
+
+model AlertConfig {
+  id          String           @id @default(uuid())
+  cabinetId   String
+  cabinet     Cabinet          @relation(fields: [cabinetId], references: [id])
+  channel     AlertChannel
+  enabled     Boolean          @default(true)
+  minSeverity ExcursionSeverity
+  createdAt   DateTime         @default(now())
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  token     String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+}

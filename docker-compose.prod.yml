@@ -1,0 +1,128 @@
+services:
+  # ─────────────────────────────────────────────
+  # PostgreSQL Database
+  # ─────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: sdm_postgres_prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sdm_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sdm_secure_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-smart_drug_monitoring}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+      - ./backend/prisma/init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5433:5432"
+    networks:
+      - sdm_prod_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sdm_user} -d ${POSTGRES_DB:-smart_drug_monitoring}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Mosquitto MQTT Broker
+  # ─────────────────────────────────────────────
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: sdm_mosquitto_prod
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./mosquitto/data:/mosquitto/data
+      - ./mosquitto/log:/mosquitto/log
+    networks:
+      - sdm_prod_network
+    healthcheck:
+      test: ["CMD", "mosquitto_pub", "-h", "localhost", "-t", "healthcheck", "-m", "ping", "-q", "0"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Backend API + MQTT Subscriber + Simulator
+  # ─────────────────────────────────────────────
+  backend:
+    image: ${DOCKER_HUB_USERNAME:-sdm}/sdm-backend:${DOCKER_IMAGE_TAG:-latest}
+    container_name: sdm_backend_prod
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sdm_user}:${POSTGRES_PASSWORD:-sdm_secure_pass}@postgres:5432/${POSTGRES_DB:-smart_drug_monitoring}
+      MQTT_BROKER_URL: mqtt://mosquitto:1883
+      JWT_SECRET: ${JWT_SECRET:-super_secret_jwt_key_change_in_production}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      PORT: 4000
+      LINE_NOTIFY_TOKEN: ${LINE_NOTIFY_TOKEN:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-noreply@drugmonitor.local}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-admin@hospital.com}
+      DYNAMIC_CONFIG_PATH: /app/data/dynamic_config.json
+      ENABLE_SIMULATOR: ${ENABLE_SIMULATOR:-true}
+      SIMULATOR_INTERVAL_MS: ${SIMULATOR_INTERVAL_MS:-10000}
+    ports:
+      - "4000:4000"
+    volumes:
+      - backend_prod_data:/app/data
+    networks:
+      - sdm_prod_network
+
+  # ─────────────────────────────────────────────
+  # Frontend Dashboard (Nginx Production)
+  # ─────────────────────────────────────────────
+  frontend:
+    image: ${DOCKER_HUB_USERNAME:-sdm}/sdm-frontend:${DOCKER_IMAGE_TAG:-latest}
+    container_name: sdm_frontend_prod
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      VITE_API_URL: ${VITE_API_URL:-http://localhost:4000}
+      VITE_SOCKET_URL: ${VITE_SOCKET_URL:-http://localhost:4000}
+    ports:
+      - "80:80"
+    networks:
+      - sdm_prod_network
+
+  # ─────────────────────────────────────────────
+  # pgAdmin (Database Management UI)
+  # ─────────────────────────────────────────────
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: sdm_pgadmin_prod
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@drugmonitor.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-admin123}
+    ports:
+      - "5050:80"
+    networks:
+      - sdm_prod_network
+    depends_on:
+      - postgres
+
+volumes:
+  postgres_prod_data:
+    driver: local
+  backend_prod_data:
+    driver: local
+
+networks:
+  sdm_prod_network:
+    driver: bridge
